@@ -70,7 +70,9 @@ docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
 docker logs caddy --tail 50   # confirm ACME / certificate issuance
 ```
 
-DNS for `kodekamper.app` and `staging.kodekamper.app` must point at the VPS public IP. Until Caddy has valid certificates, browsers may show `ERR_SSL_PROTOCOL_ERROR` even when the app is healthy behind the proxy.
+DNS for `kodekamper.app` and `staging.kodekamper.app` must point at the VPS public IP (prefer **DNS only** / grey cloud for both apex and `www` so Caddy can obtain certs). Until Caddy has valid certificates, browsers may show `ERR_SSL_PROTOCOL_ERROR` even when the app is healthy behind the proxy.
+
+**Avoid** apex → `www` redirects in Caddy while Kamal only routes `kodekamper.app` — that causes `ERR_TOO_MANY_REDIRECTS` when `www` is proxied through Cloudflare. Serve both hostnames and set `proxy.host: kodekamper.app, www.kodekamper.app` in `config/deploy.yml`.
 
 ### GitHub Container Registry
 

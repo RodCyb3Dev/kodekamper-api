@@ -17,7 +17,7 @@ ssh:
 proxy:
   ssl: false
   forward_headers: true
-  host: kodekamper.app
+  host: kodekamper.app, www.kodekamper.app
   app_port: 5000
   healthcheck:
     interval: 10
