@@ -15,8 +15,9 @@ ssh:
   user: deploy
 
 proxy:
-  ssl: true
-  host: kodekamper.app
+  ssl: false
+  forward_headers: true
+  host: kodekamper.app, www.kodekamper.app
   app_port: 5000
   healthcheck:
     interval: 10
@@ -66,7 +67,8 @@ accessories:
   mongo:
     image: mongo:6
     host: <%= ENV.fetch('SERVER_IP') %>
-    port: 27017
+    # Host 27017 is used by paecom-mongo on this VPS; app uses kodekamper-api-mongo:27017 on the kamal network
+    port: "27019:27017"
     env:
       secret:
         - MONGO_INITDB_ROOT_USERNAME
@@ -76,7 +78,7 @@ accessories:
   redis:
     image: redis:7-alpine
     host: <%= ENV.fetch('SERVER_IP') %>
-    port: 6379
+    port: "6381:6379"
     volumes:
       - /srv/www/production/kodekamper/redis:/data
 

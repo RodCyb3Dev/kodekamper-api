@@ -15,7 +15,8 @@ ssh:
   user: deploy
 
 proxy:
-  ssl: true
+  ssl: false
+  forward_headers: true
   host: staging.kodekamper.app
   app_port: 5000
   healthcheck:

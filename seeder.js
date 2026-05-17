@@ -1,3 +1,8 @@
+// Demo seed data uses fixed coordinates — do not call MapQuest during import
+if (process.argv[2] === '-i' || process.argv[2] === '-d') {
+  process.env.GEOCODER_MOCK = 'true';
+}
+
 const fs = require('fs');
 const _mongoose = require('mongoose');
 const _colors = require('colors');

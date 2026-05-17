@@ -11,7 +11,7 @@ yarn-error.log
 .kamal/secrets.*
 !.kamal/secrets.*.example
 config/config.env
-_data
+# Keep _data/*.json in the image for `node seeder.js -i` inside the container
 *.md
 !README.md
 Dockerfile

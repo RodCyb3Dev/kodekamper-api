@@ -1,305 +1,210 @@
 # Deployment Guide
 
-## Server Preparation Status ✅
+KodeKamper API is deployed with [Kamal 2](https://kamal-deploy.org/) to a VPS. **TLS terminates on host Caddy** (homelab); **kamal-proxy** routes by `Host` header over HTTP on loopback port **18080**. The Node app listens on **5000** inside the container.
 
-### Infrastructure Ready
+## Architecture
 
-- **Server**: YOUR_SERVER_IP
-- **User**: deploy (UID: 1001, GID: 1001)
-- **Docker**: v28.5.1 ✅
-- **Docker Group**: deploy user has docker permissions ✅
-- **kamal-proxy**: Running (Up 2 months) ✅
-- **Kamal Network**: Created ✅
-
-### Directory Structure
-
-```bash
-/home/deploy/kodekamper/
-├── production/    # For production deployment
-└── staging/       # For staging deployment
+```
+Browser ──HTTPS──► Caddy (:443, Let's Encrypt)
+                      │  reverse_proxy host.docker.internal:18080
+                      ▼
+                 kamal-proxy (ssl: false, Host-based routing)
+                      │  app_port: 5000
+                      ▼
+                 kodekamper-api container
+                      ├── MongoDB accessory (Docker network)
+                      └── Redis accessory (Docker network)
 ```
 
-### Ports
+| Component            | Production                               | Staging                               |
+| -------------------- | ---------------------------------------- | ------------------------------------- |
+| Kamal service        | `kodekamper-api`                         | `kodekamper-api-staging`              |
+| Public host          | `kodekamper.app`                         | `staging.kodekamper.app`              |
+| Config               | `config/deploy.yml`                      | `config/deploy.staging.yml`           |
+| Secrets file         | `.kamal/secrets.production`              | `.kamal/secrets.staging`              |
+| App `PORT`           | `5000`                                   | `5000`                                |
+| Mongo (host publish) | `27019` → container `27017`              | `27018` → container `27017`           |
+| Redis (host publish) | `6381` → container `6379`                | `6380` → container `6379`             |
+| Uploads volume       | `/srv/www/production/kodekamper/uploads` | `/srv/www/staging/kodekamper/uploads` |
 
-- **HTTP**: 80 (kamal-proxy)
-- **HTTPS**: 443 (kamal-proxy with SSL)
-- **MongoDB Production**: 27017 (managed by Kamal)
-- **MongoDB Staging**: 27018 (managed by Kamal)
-- **Redis Production**: 6379 (managed by Kamal)
-- **Redis Staging**: 6380 (managed by Kamal)
+> **Important:** `kamal deploy` does **not** start MongoDB/Redis. Boot accessories first (see [Initial deployment](#initial-deployment-first-time-on-a-server)).
 
-## Pre-Deployment Checklist
+> **TLS:** `proxy.ssl: false` in deploy configs. Do **not** expect Let's Encrypt from kamal-proxy. HTTPS is provided by Caddy on the same host as Kamal.
 
-### 1. GitHub Container Registry
+## Prerequisites
 
-- [ ] GitHub Personal Access Token (PAT) created with `write:packages` permission
-- [ ] PAT added to `.kamal/secrets.production` as `REGISTRY_PASSWORD`
-- [ ] PAT added to `.kamal/secrets.staging` as `REGISTRY_PASSWORD`
-- [ ] Registry username matches `RodCyb3Dev` in both configs
+### VPS
 
-### 2. Secrets Configuration
+- SSH user `deploy` with Docker access
+- Kamal 2.x installed locally (`gem install kamal`)
+- `SERVER_IP` set in secrets (never commit real IPs to git)
+- Firewall: allow **22**, **80**, **443** from the internet; accessory ports are for optional host admin access only
 
-- [x] `.kamal/secrets.production` file exists and is populated
-- [x] `.kamal/secrets.staging` file exists and is populated
-- [x] All required environment variables are set (see below)
+### Homelab Caddy (same host as Kamal)
 
-### 3. Required Environment Variables
+Add site blocks in `homelab/Caddyfile` (same pattern as Kodeflash staging):
 
-**Production** (`.kamal/secrets.production`):
+```caddy
+kodekamper.app {
+    reverse_proxy host.docker.internal:18080 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote_host}
+    }
+}
+
+staging.kodekamper.app {
+    reverse_proxy host.docker.internal:18080 {
+        header_up Host {host}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote_host}
+    }
+}
+```
+
+After updating the Caddyfile on the server:
 
 ```bash
-# Registry
-REGISTRY_USERNAME=RodCyb3Dev
-REGISTRY_PASSWORD=<GitHub PAT>
+cd /opt/homelab   # or your homelab deploy path
+docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+docker logs caddy --tail 50   # confirm ACME / certificate issuance
+```
 
-# MongoDB
-MONGODB_HOST=mongodb-production
-MONGODB_DB=kodekamper
-MONGODB_USERNAME=<username>
-MONGODB_PASSWORD=<password>
+DNS for `kodekamper.app` and `staging.kodekamper.app` must point at the VPS public IP (prefer **DNS only** / grey cloud for both apex and `www` so Caddy can obtain certs). Until Caddy has valid certificates, browsers may show `ERR_SSL_PROTOCOL_ERROR` even when the app is healthy behind the proxy.
 
-# Redis
-REDIS_HOST=redis-production
+**Avoid** apex → `www` redirects in Caddy while Kamal only routes `kodekamper.app` — that causes `ERR_TOO_MANY_REDIRECTS` when `www` is proxied through Cloudflare. Serve both hostnames and set `proxy.host: kodekamper.app, www.kodekamper.app` in `config/deploy.yml`.
+
+### GitHub Container Registry
+
+- PAT with `write:packages` → `REGISTRY_PASSWORD` in secrets
+- Registry user `rodcyb3dev` (matches `config/deploy*.yml`)
+
+## Secrets
+
+Copy examples and fill in values (files are gitignored):
+
+```bash
+cp .kamal/secrets.staging.example .kamal/secrets.staging
+cp .kamal/secrets.production.example .kamal/secrets.production
+```
+
+### Required variables
+
+| Variable                                                                | Purpose                                       |
+| ----------------------------------------------------------------------- | --------------------------------------------- |
+| `SERVER_IP`                                                             | VPS IP for Kamal SSH and accessory `host`     |
+| `REGISTRY_PASSWORD`                                                     | GitHub PAT for `ghcr.io`                      |
+| `MONGO_INITDB_ROOT_USERNAME` / `MONGO_INITDB_ROOT_PASSWORD`             | Mongo accessory root credentials              |
+| `MONGODB_HOST` / `MONGODB_USERNAME` / `MONGODB_PASSWORD` / `MONGODB_DB` | App → Mongo                                   |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` (if used)                | App → Redis                                   |
+| `JWT_SECRET`, `CSRF_SECRET`                                             | Auth                                          |
+| `GEOCODER_PROVIDER`, `GEOCODER_API_KEY`                                 | Bootcamp geocoding (required for `seeder.js`) |
+| SMTP / `FROM_*`                                                         | Email                                         |
+
+### Staging — app must use Kamal accessory hostnames
+
+From inside the app container, use Docker network names (not `127.0.0.1`):
+
+```bash
+MONGODB_HOST=kodekamper-api-staging-mongo:27017
+REDIS_HOST=kodekamper-api-staging-redis
 REDIS_PORT=6379
-REDIS_USERNAME=default
-REDIS_PASSWORD=<password>
-
-# JWT
-JWT_SECRET=<secret>
-JWT_EXPIRE=30d
-JWT_COOKIE_EXPIRE=30
-
-# SMTP (email)
-SMTP_HOST=<host>
-SMTP_PORT=587
-SMTP_TLS=true
-SMTP_USER=<user>
-SMTP_PASSWORD=<password>
-FROM_EMAIL=noreply@kodekamper.app
-FROM_NAME=KodeKamper
-
-# Geocoding
-GEOCODER_PROVIDER=mapquest
-GEOCODER_API_KEY=<key>
-
-# App Config
-# App Config
-APP_NAME=KodeKamper
-APP_ENV=production
-APP_PORT=5000
-APP_BASE_URL=https://kodekamper.app
-
-# CSRF Protection
-CSRF_SECRET=<random-secret>
 ```
 
-**Staging** uses similar variables but with:
+`6380` / `27018` are **host-published** ports for optional local admin tools; the app should use **6379** and **27017** on the accessory service names above.
 
-- `SERVER_IP=YOUR_STAGING_SERVER_IP` (set this to your staging server IP)
-- `APP_BASE_URL=https://staging.kodekamper.app`
-- Different database/Redis credentials
+### Production — app hostnames
 
-**Production** requires:
+```bash
+MONGODB_HOST=kodekamper-api-mongo:27017
+REDIS_HOST=kodekamper-api-redis
+REDIS_PORT=6379
+```
 
-- `SERVER_IP=YOUR_PRODUCTION_SERVER_IP` (set this to your production server IP)
-- `APP_BASE_URL=https://kodekamper.app`
+See `.kamal/secrets.staging.example` and `.kamal/secrets.production.example` for full templates.
 
-> **Note**: Server IP MUST be set via environment variables (`SERVER_IP`) in your `.kamal/secrets` files if you use different servers. Never commit actual IP addresses to version control.
+### Local deploy wrapper
 
-### 4. GitHub Actions Secrets
+Always use `./kamal.sh` from the repo root. It prints which secrets file it loaded:
 
-Add these to GitHub repository secrets (Settings → Secrets and variables → Actions):
+| Command                           | Secrets file                |
+| --------------------------------- | --------------------------- |
+| `./kamal.sh deploy`               | `.kamal/secrets.production` |
+| `./kamal.sh deploy -d staging`    | `.kamal/secrets.staging`    |
+| `./kamal.sh deploy -d production` | `.kamal/secrets.production` |
 
-**Required:**
+> **Do not rely on `.kamal/secrets` alone** — an old copy may point at a different `SERVER_IP`. Prefer `.kamal/secrets.production` and `.kamal/secrets.staging`.
 
-- `REGISTRY_PASSWORD` - GitHub PAT for container registry
-- `SSH_PRIVATE_KEY` - SSH key for deploy@YOUR_SERVER_IP
-- `JWT_SECRET` - JWT signing secret
-- `CSRF_SECRET` - CSRF protection secret
-- `APP_BASE_URL` - Base URL (https://kodekamper.app or https://staging.kodekamper.app)
-- Database credentials (MONGODB\_\*)
-- Redis credentials (REDIS\_\*)
-- SMTP credentials for emails
-- Geocoder API key
+Plain `kamal` works only if you export the same variables yourself.
 
-**Optional:**
+## Initial deployment (first time on a server)
 
-- `CODECOV_TOKEN` - For test coverage uploads
-- `GITLEAKS_LICENSE` - For Gitleaks secret scanning
+Perform these steps **once per environment** (staging first is recommended).
 
-## Deployment Process
-
-### Git Branching Strategy
-
-**Branches:**
-
-- `main` - Main development branch
-- `staging` - Staging environment (auto-deploys when main is merged)
-- `production` - Production releases (manual deployment only)
-
-**Workflow:**
-
-1. Develop features on `main` branch
-2. Merge `main` → `staging` to auto-deploy to staging.kodekamper.app
-3. After testing on staging, manually deploy to production via GitHub Actions
-
-### Automated CI/CD
-
-**Staging (Automatic):**
-
-- Trigger: Push to `staging` branch (or merge from `main`)
-- QA workflow runs first (lint, test, audit)
-- If QA passes → Auto-deploy to staging.kodekamper.app
-
-**Production (Manual Only):**
-
-- Trigger: Manual workflow dispatch in GitHub Actions
-- Go to: Actions → Deploy (Staging/Production) → Run workflow
-- Select "production" environment
-- Requires QA to pass first
-
-### First-Time Setup
-
-1. **Install Kamal locally** (if not already installed):
+### 1. Install tooling
 
 ```bash
 gem install kamal
+cd /path/to/kodekamper-api
+cp .kamal/secrets.staging.example .kamal/secrets.staging
+# Edit .kamal/secrets.staging — set SERVER_IP, REGISTRY_PASSWORD, DB, JWT, GEOCODER_*, etc.
 ```
 
-2. **Verify Kamal configuration**:
+### 2. Verify configuration
 
 ```bash
-# Check production config
-kamal config
-
-# Check staging config
-kamal config -d staging
+./kamal.sh config -d staging
 ```
 
-3. **Setup accessories** (MongoDB & Redis):
+### 3. Ensure Caddy routes exist
+
+On the VPS homelab stack: Caddyfile blocks for `staging.kodekamper.app` (and production when ready), then reload Caddy (see [Prerequisites](#homelab-caddy-same-host-as-kamal)).
+
+### 4. Boot data accessories (MongoDB + Redis)
 
 ```bash
-# Production
-kamal accessory boot all
-
-# Staging
-kamal accessory boot all -d staging
+./kamal.sh accessory boot all -d staging
 ```
 
-4. **First deployment**:
+Wait until containers are healthy:
 
 ```bash
-# Production (from main branch)
-kamal deploy
-
-# Staging (from staging branch)
-kamal deploy -d staging
+./kamal.sh accessory details mongo -d staging
+./kamal.sh accessory details redis -d staging
+./kamal.sh accessory logs mongo -d staging --lines 50
 ```
 
-### Automated CI/CD
-
-**Staging (Automatic):**
-
-- Trigger: Push to `staging` branch (or merge from `main`)
-- QA workflow runs first (lint, test, audit)
-- If QA passes → Auto-deploy to staging.kodekamper.app
-
-**Production (Manual Only):**
-
-- Trigger: Manual workflow dispatch in GitHub Actions
-- Go to: Actions → Deploy (Staging/Production) → Run workflow
-- Select "production" environment
-- Requires QA to pass first
-
-**Workflow**: `.github/workflows/deploy.yml`
-
-### Manual Deployment
-
-You can also deploy directly from your local machine using the provided Kamal shell script:
+Production (when ready):
 
 ```bash
-# Deploy to production
-./kamal.sh deploy
+./kamal.sh accessory boot all
+```
 
-# Deploy to staging
+### 5. Deploy the application
+
+```bash
 ./kamal.sh deploy -d staging
 ```
 
-This will use your local .kamal/secrets file for environment variables and secrets. Make sure all required secrets are set before running these commands.
+First deploy builds the image, pushes to `ghcr.io`, and registers the app with kamal-proxy for `staging.kodekamper.app`.
 
-## Useful Commands
+### 6. Verify routing (before HTTPS)
 
-### View Logs
-
-```bash
-# Production
-kamal app logs -f
-
-# Staging
-kamal app logs -f -d staging
-```
-
-### Check Status
+On the server (SSH as `deploy`):
 
 ```bash
-# Production
-kamal details
-
-# Staging
-kamal details -d staging
+curl -sI http://127.0.0.1:18080/api/v1/health -H 'Host: staging.kodekamper.app'
 ```
 
-### Restart App
+Expect `HTTP/1.1 200` and JSON health body.
+
+Then from your machine (after Caddy certs exist):
 
 ```bash
-# Production
-kamal app restart
-
-# Staging
-kamal app restart -d staging
+curl -s https://staging.kodekamper.app/api/v1/health | jq .
 ```
 
-### Database Management
-
-```bash
-# View MongoDB logs
-kamal accessory logs mongodb -f
-
-# View Redis logs
-kamal accessory logs redis -f
-
-# Restart MongoDB
-kamal accessory restart mongodb
-
-# Restart Redis
-kamal accessory restart redis
-```
-
-### SSH into Server
-
-```bash
-ssh deploy@YOUR_SERVER_IP
-```
-
-### View Running Containers
-
-```bash
-ssh deploy@YOUR_SERVER_IP "docker ps"
-```
-
-## Health Check
-
-After deployment, verify the health endpoint:
-
-```bash
-# Production
-curl https://kodekamper.app/api/v1/health
-
-# Staging
-curl https://staging.kodekamper.app/api/v1/health
-```
-
-Expected response:
+Expected shape:
 
 ```json
 {
@@ -313,162 +218,171 @@ Expected response:
 }
 ```
 
+### 7. Seed the database (optional, not automatic)
+
+Deploy does **not** run seeds. Import demo data once:
+
+```bash
+./kamal.sh app exec -d staging -i 'node seeder.js -i'
+```
+
+Requirements:
+
+- `_data/*.json` must be present in the image (not listed in `.dockerignore`)
+- Seeder sets `GEOCODER_MOCK=true` automatically (no MapQuest calls for demo import)
+- Creating bootcamps via the API still needs a valid `GEOCODER_API_KEY` (MapQuest [developer portal](https://developer.mapquest.com/))
+
+To wipe and re-import:
+
+```bash
+./kamal.sh app exec -d staging -i 'node seeder.js -d'
+./kamal.sh app exec -d staging -i 'node seeder.js -i'
+```
+
+### 8. Production first deploy
+
+When staging is verified:
+
+```bash
+cp .kamal/secrets.production.example .kamal/secrets.production
+# Edit production secrets (SERVER_IP, hosts, credentials)
+./kamal.sh accessory boot all
+./kamal.sh deploy
+./kamal.sh app exec -i 'node seeder.js -i'   # optional
+curl -s https://kodekamper.app/api/v1/health | jq .
+```
+
+## Subsequent deployments
+
+### Local
+
+```bash
+./kamal.sh deploy -d staging
+./kamal.sh deploy              # production
+```
+
+### CI/CD
+
+| Environment | Trigger                                                                        |
+| ----------- | ------------------------------------------------------------------------------ |
+| Staging     | Push to `staging` branch after QA workflow succeeds                            |
+| Production  | GitHub Actions → **Deploy (Staging/Production)** → Run workflow → `production` |
+
+Workflow: `.github/workflows/deploy.yml`
+
+### Git branches
+
+- `main` — development
+- `staging` — auto-deploy to `staging.kodekamper.app`
+- `production` — manual production deploy only
+
+## Useful commands
+
+All examples use `./kamal.sh`; add `-d staging` for staging.
+
+```bash
+# Status
+./kamal.sh details -d staging
+./kamal.sh app details -d staging
+./kamal.sh proxy details -d staging
+
+# Logs
+./kamal.sh app logs -d staging -f
+./kamal.sh accessory logs mongo -d staging -f
+./kamal.sh proxy logs -d staging --lines 200
+
+# Restart
+./kamal.sh app restart -d staging
+./kamal.sh accessory restart mongo -d staging
+
+# Interactive shell / one-off
+./kamal.sh app exec -d staging -i 'node -v'
+./kamal.sh app exec -d staging -i 'node seeder.js -i'
+
+# Rollback
+./kamal.sh app images -d staging
+./kamal.sh rollback <version> -d staging
+```
+
+SSH:
+
+```bash
+ssh deploy@YOUR_SERVER_IP
+docker ps
+```
+
 ## Troubleshooting
 
-### Container Won't Start
+### `ERR_SSL_PROTOCOL_ERROR` / TLS alert on `*.kodekamper.app`
+
+- Caddy must have site blocks and valid certificates (reload Caddy after Caddyfile changes).
+- `openssl s_client -connect YOUR_SERVER_IP:443 -servername staging.kodekamper.app -brief` — compare with a working host (e.g. `staging.kodeflash.dev`).
+- Kamal `proxy.ssl: false` is expected; do not enable kamal-proxy SSL for this stack.
+
+### Deploy unhealthy / `EAI_AGAIN` / Redis or Mongo timeout
+
+1. Accessories running?
+
+   ```bash
+   ./kamal.sh accessory details all -d staging
+   ./kamal.sh accessory boot all -d staging
+   ```
+
+2. Secrets use **accessory hostnames**, not `127.0.0.1`, from inside the app container.
+
+3. `REDIS_PORT` must be **6379** (container port), not the host-mapped `6380`.
+
+### Health check / port mismatch
+
+- Staging and production images use `PORT=5000` and healthcheck `GET /api/v1/health` on that port.
+- `config/deploy*.yml` sets `proxy.app_port: 5000` and `env.clear.PORT: 5000`.
+
+### Seeder: `ENOENT ... /app/_data/bootcamps.json`
+
+- `_data` must not be excluded in `.dockerignore`.
+- Redeploy after fixing: `./kamal.sh deploy -d staging`.
+
+### Seeder: MapQuest `AppKey ... is invalid` / `REQUEST_DENIED`
+
+- **During `node seeder.js -i`:** fixed in code — seeder mocks geocoding. Redeploy so the container image includes the latest `seeder.js` / `utils/geocoder.js`.
+- **During API bootcamp create:** set a valid MapQuest key in `.kamal/secrets.staging` (`GEOCODER_PROVIDER=mapquest`) and redeploy.
+
+### Accessory boot: `port is already allocated`
+
+Another container on the VPS may be using the host port (e.g. `paecom-mongo` uses **27017**). Production Mongo publishes **27019** instead. The app still connects via `kodekamper-api-mongo:27017` on the Kamal Docker network.
+
+Remove a failed accessory container before retrying:
 
 ```bash
-# Check container logs
-kamal app logs
+ssh deploy@YOUR_SERVER_IP "docker rm -f kodekamper-api-mongo 2>/dev/null; true"
+./kamal.sh accessory boot all
+```
 
-# Check if ports are in use
+### Container won't start
+
+```bash
+./kamal.sh app logs -d staging --lines 200
 ssh deploy@YOUR_SERVER_IP "docker ps -a"
-
-# Remove old containers
-kamal app remove
-kamal deploy
 ```
 
-### MongoDB Connection Issues
+### Registry pull errors on server
 
 ```bash
-# Check MongoDB status
-kamal accessory logs mongodb
-
-# Restart MongoDB
-kamal accessory restart mongodb
-
-# Verify MongoDB port
-ssh deploy@YOUR_SERVER_IP "docker ps | grep mongo"
-```
-
-### Redis Connection Issues
-
-```bash
-# Check Redis status
-kamal accessory logs redis
-
-# Restart Redis
-kamal accessory restart redis
-```
-
-### SSL Certificate Issues
-
-```bash
-# Check kamal-proxy logs
-ssh deploy@YOUR_SERVER_IP "docker logs kamal-proxy --tail 100"
-
-# kamal-proxy handles SSL automatically via Let's Encrypt
-```
-
-### Image Pull Errors
-
-```bash
-# Login to GitHub Container Registry on server
 ssh deploy@YOUR_SERVER_IP
-echo $GITHUB_PAT | docker login ghcr.io -u RodCyb3Dev --password-stdin
+echo "$REGISTRY_PASSWORD" | docker login ghcr.io -u rodcyb3dev --password-stdin
 ```
 
-## Rollback
+## Security notes
 
-If a deployment fails, rollback to previous version:
+- TLS: Caddy on the host; kamal-proxy HTTP on loopback `:18080`
+- Mongo/Redis: reachable on the Kamal Docker network; host port publishes are for admin access only
+- Secrets live in `.kamal/secrets.*` (gitignored) and GitHub Actions encrypted secrets
+- Do not commit `SERVER_IP`, passwords, or API keys
 
-```bash
-# List versions
-kamal app images
-
-# Rollback to previous version
-kamal rollback <previous-version>
-```
-
-## Server Maintenance
-
-### Update Docker Images
-
-```bash
-# Pull latest image
-kamal app boot
-
-# Or force rebuild
-kamal deploy --skip-push=false
-```
-
-### Clean Up Old Images
-
-```bash
-ssh deploy@YOUR_SERVER_IP "docker system prune -a -f"
-```
-
-### Monitor Resources
-
-```bash
-ssh deploy@YOUR_SERVER_IP "docker stats"
-```
-
-## Security Notes
-
-- kamal-proxy automatically handles SSL certificates via Let's Encrypt
-- Firewall should allow ports 80, 443, and 22 only
-- MongoDB and Redis are NOT exposed publicly (localhost only)
-- All secrets are stored in `.kamal/secrets.*` files (gitignored)
-- GitHub Actions uses encrypted secrets for deployment
-
-## Next Steps
-
-1. **Create staging and production branches:**
-
-```bash
-# Create staging branch from main
-git checkout -b staging
-git push -u origin staging
-
-# Create production branch from main
-git checkout -b production
-git push -u origin production
-
-# Return to main
-git checkout main
-```
-
-2. **Commit and push configuration changes:**
-
-```bash
-git add config/deploy.yml config/deploy.staging.yml DEPLOYMENT.md .github/workflows/deploy.yml
-git commit -m "chore: update deployment configs and branching strategy"
-git push origin main
-```
-
-3. **Deploy to staging (automatic):**
-
-```bash
-# Merge main into staging
-git checkout staging
-git merge main
-git push origin staging
-# This triggers: QA → Deploy to staging
-```
-
-4. **Run QA tests locally before pushing:**
+## Pre-push QA (local)
 
 ```bash
 npm test
 npm run lint
 npm run format:check
 ```
-
-5. **Monitor deployment in GitHub Actions:**
-   - Go to repository → Actions tab
-   - Watch QA workflow complete
-   - Watch Deploy workflow execute (for staging)
-
-6. **Deploy to production (manual):**
-   - After verifying staging deployment
-   - Go to GitHub Actions → Deploy (Staging/Production)
-   - Click "Run workflow"
-   - Select "production" environment
-   - Click "Run workflow"
-
-7. **Verify deployment:**
-   - Check health endpoint
-   - Test API endpoints
-   - Review application logs

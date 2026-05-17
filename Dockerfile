@@ -54,17 +54,19 @@ USER deploy
 # Production stage
 FROM production-base AS prod
 ENV NODE_ENV=production
-EXPOSE 5001
-HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=5 \
-  CMD node -e "require('http').get('http://localhost:5001/api/v1/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
+ENV PORT=5000
+EXPOSE 5000
+HEALTHCHECK --interval=10s --timeout=5s --start-period=90s --retries=5 \
+  CMD node -e "const p=process.env.PORT||5000; require('http').get('http://127.0.0.1:'+p+'/api/v1/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)}).on('error', () => process.exit(1))"
 ENTRYPOINT ["dumb-init", "--"]
 CMD ["pm2-runtime", "ecosystem.config.js"]
 
 # Staging stage (inherits from production-base)
 FROM production-base AS staging
 ENV NODE_ENV=staging
-EXPOSE 5001
-HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:5001/api/v1/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
+ENV PORT=5000
+EXPOSE 5000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
+  CMD node -e "const p=process.env.PORT||5000; require('http').get('http://127.0.0.1:'+p+'/api/v1/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)}).on('error', () => process.exit(1))"
 ENTRYPOINT ["dumb-init", "--"]
 CMD ["pm2-runtime", "ecosystem.config.js"]
