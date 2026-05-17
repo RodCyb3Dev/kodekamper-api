@@ -50,6 +50,7 @@ env:
     - JWT_EXPIRE
     - JWT_COOKIE_EXPIRE
     - CSRF_SECRET
+    - APP_BASE_URL
     - SMTP_HOST
     - SMTP_PORT
     - SMTP_EMAIL

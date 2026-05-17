@@ -4,6 +4,7 @@ const ErrorResponse = require('../utils/errorResponse');
 const DemoBootcamp = require('../models/DemoBootcamp');
 const DemoCourse = require('../models/DemoCourse');
 const DemoReview = require('../models/DemoReview');
+const { secureCookieOptions } = require('../utils/cookieSecurity');
 
 // Demo session TTL: 2 hours
 const DEMO_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
@@ -24,9 +25,8 @@ exports.getSession = asyncHandler(async (req, res, next) => {
 
   res.cookie('demo_sid', sessionId, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
     maxAge: DEMO_SESSION_TTL_MS,
+    ...secureCookieOptions(),
   });
 
   res.status(200).json({

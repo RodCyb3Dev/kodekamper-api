@@ -13,6 +13,7 @@ const hpp = require('hpp');
 const cors = require('cors');
 const errorHandler = require('./middleware/error');
 const cacheResponse = require('./middleware/cache');
+const { isDeployedEnv, secureCookieOptions } = require('./utils/cookieSecurity');
 
 // Route files
 const bootcamps = require('./routes/bootcamps');
@@ -23,10 +24,8 @@ const reviews = require('./routes/reviews');
 const health = require('./routes/health');
 const demo = require('./routes/demo');
 
-const isProduction = process.env.NODE_ENV === 'production';
-
-if (isProduction && !process.env.CSRF_SECRET) {
-  throw new Error('CSRF_SECRET is required in production');
+if (isDeployedEnv() && !process.env.CSRF_SECRET) {
+  throw new Error('CSRF_SECRET is required when NODE_ENV is production or staging');
 }
 
 // Stable CSRF secret: from env in prod, fixed dev fallback
@@ -34,7 +33,8 @@ const CSRF_SECRET = process.env.CSRF_SECRET || 'dev-csrf-secret-not-for-producti
 
 const app = express();
 
-app.set('trust proxy', 1);
+// Caddy (TLS) → kamal-proxy → app; needed for Secure CSRF/session cookies.
+app.set('trust proxy', true);
 app.disable('x-powered-by');
 
 // Body parser (required for CSRF token extraction from request body)
@@ -44,15 +44,16 @@ app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
 // CSRF protection
+const csrfCookieOptions = {
+  ...secureCookieOptions(),
+  httpOnly: true,
+};
+
 const { doubleCsrfProtection, generateToken: generateCsrfToken } = doubleCsrf({
   getSecret: () => CSRF_SECRET,
-  cookieName: isProduction ? '__Host-psifi.x-csrf-token' : 'psifi.x-csrf-token',
-  cookieOptions: {
-    sameSite: 'strict',
-    path: '/',
-    secure: isProduction,
-    httpOnly: true,
-  },
+  // Do not use __Host- prefix behind Caddy → kamal-proxy; browsers reject it easily.
+  cookieName: 'psifi.x-csrf-token',
+  cookieOptions: csrfCookieOptions,
   size: 64,
   ignoredMethods: ['GET', 'HEAD', 'OPTIONS'],
   getTokenFromRequest: (req) =>
