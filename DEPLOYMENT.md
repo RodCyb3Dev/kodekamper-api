@@ -23,8 +23,8 @@ Browser ──HTTPS──► Caddy (:443, Let's Encrypt)
 | Config | `config/deploy.yml` | `config/deploy.staging.yml` |
 | Secrets file | `.kamal/secrets.production` | `.kamal/secrets.staging` |
 | App `PORT` | `5000` | `5000` |
-| Mongo (host publish) | `27017` | `27018` → container `27017` |
-| Redis (host publish) | `6379` | `6380` → container `6379` |
+| Mongo (host publish) | `27019` → container `27017` | `27018` → container `27017` |
+| Redis (host publish) | `6381` → container `6379` | `6380` → container `6379` |
 | Uploads volume | `/srv/www/production/kodekamper/uploads` | `/srv/www/staging/kodekamper/uploads` |
 
 > **Important:** `kamal deploy` does **not** start MongoDB/Redis. Boot accessories first (see [Initial deployment](#initial-deployment-first-time-on-a-server)).
@@ -123,12 +123,15 @@ See `.kamal/secrets.staging.example` and `.kamal/secrets.production.example` for
 
 ### Local deploy wrapper
 
-Always use `./kamal.sh` from the repo root so `SERVER_IP` and secrets are loaded from `.kamal/secrets.<destination>`:
+Always use `./kamal.sh` from the repo root. It prints which secrets file it loaded:
 
-```bash
-./kamal.sh config -d staging
-./kamal.sh deploy -d staging
-```
+| Command | Secrets file |
+|---------|----------------|
+| `./kamal.sh deploy` | `.kamal/secrets.production` |
+| `./kamal.sh deploy -d staging` | `.kamal/secrets.staging` |
+| `./kamal.sh deploy -d production` | `.kamal/secrets.production` |
+
+> **Do not rely on `.kamal/secrets` alone** — an old copy may point at a different `SERVER_IP`. Prefer `.kamal/secrets.production` and `.kamal/secrets.staging`.
 
 Plain `kamal` works only if you export the same variables yourself.
 
@@ -341,6 +344,17 @@ docker ps
 
 - **During `node seeder.js -i`:** fixed in code — seeder mocks geocoding. Redeploy so the container image includes the latest `seeder.js` / `utils/geocoder.js`.
 - **During API bootcamp create:** set a valid MapQuest key in `.kamal/secrets.staging` (`GEOCODER_PROVIDER=mapquest`) and redeploy.
+
+### Accessory boot: `port is already allocated`
+
+Another container on the VPS may be using the host port (e.g. `paecom-mongo` uses **27017**). Production Mongo publishes **27019** instead. The app still connects via `kodekamper-api-mongo:27017` on the Kamal Docker network.
+
+Remove a failed accessory container before retrying:
+
+```bash
+ssh deploy@YOUR_SERVER_IP "docker rm -f kodekamper-api-mongo 2>/dev/null; true"
+./kamal.sh accessory boot all
+```
 
 ### Container won't start
 

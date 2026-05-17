@@ -3,15 +3,32 @@
 
 set -e
 
-# Determine which secrets file to use based on -d flag
-SECRETS_FILE=".kamal/secrets"
+# Map Kamal destination → secrets file (default deploy.yml = production)
+SECRETS_FILE=".kamal/secrets.production"
+DESTINATION="production"
 for arg in "$@"; do
   if [[ "$prev_arg" == "-d" ]]; then
-    SECRETS_FILE=".kamal/secrets.$arg"
-    break
+    DESTINATION="$arg"
   fi
   prev_arg="$arg"
 done
+
+case "$DESTINATION" in
+  staging)
+    SECRETS_FILE=".kamal/secrets.staging"
+    ;;
+  production)
+    SECRETS_FILE=".kamal/secrets.production"
+    ;;
+  *)
+    SECRETS_FILE=".kamal/secrets.$DESTINATION"
+    ;;
+esac
+
+# Legacy fallback if only .kamal/secrets exists
+if [[ ! -f "$SECRETS_FILE" && -f ".kamal/secrets" ]]; then
+  SECRETS_FILE=".kamal/secrets"
+fi
 
 # Source the secrets file if it exists
 if [ -f "$SECRETS_FILE" ]; then
@@ -30,6 +47,8 @@ if [[ -z "${SERVER_IP:-}" ]]; then
   echo "Fix: add SERVER_IP=<your_server_ip> to $SECRETS_FILE, or export SERVER_IP in your shell." >&2
   exit 1
 fi
+
+echo "Using secrets: $SECRETS_FILE (SERVER_IP=${SERVER_IP})" >&2
 
 # Run kamal with all arguments passed through
 kamal "$@"
