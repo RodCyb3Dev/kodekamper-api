@@ -16,16 +16,16 @@ Browser ──HTTPS──► Caddy (:443, Let's Encrypt)
                       └── Redis accessory (Docker network)
 ```
 
-| Component | Production | Staging |
-|-----------|------------|---------|
-| Kamal service | `kodekamper-api` | `kodekamper-api-staging` |
-| Public host | `kodekamper.app` | `staging.kodekamper.app` |
-| Config | `config/deploy.yml` | `config/deploy.staging.yml` |
-| Secrets file | `.kamal/secrets.production` | `.kamal/secrets.staging` |
-| App `PORT` | `5000` | `5000` |
-| Mongo (host publish) | `27019` → container `27017` | `27018` → container `27017` |
-| Redis (host publish) | `6381` → container `6379` | `6380` → container `6379` |
-| Uploads volume | `/srv/www/production/kodekamper/uploads` | `/srv/www/staging/kodekamper/uploads` |
+| Component            | Production                               | Staging                               |
+| -------------------- | ---------------------------------------- | ------------------------------------- |
+| Kamal service        | `kodekamper-api`                         | `kodekamper-api-staging`              |
+| Public host          | `kodekamper.app`                         | `staging.kodekamper.app`              |
+| Config               | `config/deploy.yml`                      | `config/deploy.staging.yml`           |
+| Secrets file         | `.kamal/secrets.production`              | `.kamal/secrets.staging`              |
+| App `PORT`           | `5000`                                   | `5000`                                |
+| Mongo (host publish) | `27019` → container `27017`              | `27018` → container `27017`           |
+| Redis (host publish) | `6381` → container `6379`                | `6380` → container `6379`             |
+| Uploads volume       | `/srv/www/production/kodekamper/uploads` | `/srv/www/staging/kodekamper/uploads` |
 
 > **Important:** `kamal deploy` does **not** start MongoDB/Redis. Boot accessories first (see [Initial deployment](#initial-deployment-first-time-on-a-server)).
 
@@ -90,16 +90,16 @@ cp .kamal/secrets.production.example .kamal/secrets.production
 
 ### Required variables
 
-| Variable | Purpose |
-|----------|---------|
-| `SERVER_IP` | VPS IP for Kamal SSH and accessory `host` |
-| `REGISTRY_PASSWORD` | GitHub PAT for `ghcr.io` |
-| `MONGO_INITDB_ROOT_USERNAME` / `MONGO_INITDB_ROOT_PASSWORD` | Mongo accessory root credentials |
-| `MONGODB_HOST` / `MONGODB_USERNAME` / `MONGODB_PASSWORD` / `MONGODB_DB` | App → Mongo |
-| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` (if used) | App → Redis |
-| `JWT_SECRET`, `CSRF_SECRET` | Auth |
-| `GEOCODER_PROVIDER`, `GEOCODER_API_KEY` | Bootcamp geocoding (required for `seeder.js`) |
-| SMTP / `FROM_*` | Email |
+| Variable                                                                | Purpose                                       |
+| ----------------------------------------------------------------------- | --------------------------------------------- |
+| `SERVER_IP`                                                             | VPS IP for Kamal SSH and accessory `host`     |
+| `REGISTRY_PASSWORD`                                                     | GitHub PAT for `ghcr.io`                      |
+| `MONGO_INITDB_ROOT_USERNAME` / `MONGO_INITDB_ROOT_PASSWORD`             | Mongo accessory root credentials              |
+| `MONGODB_HOST` / `MONGODB_USERNAME` / `MONGODB_PASSWORD` / `MONGODB_DB` | App → Mongo                                   |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` (if used)                | App → Redis                                   |
+| `JWT_SECRET`, `CSRF_SECRET`                                             | Auth                                          |
+| `GEOCODER_PROVIDER`, `GEOCODER_API_KEY`                                 | Bootcamp geocoding (required for `seeder.js`) |
+| SMTP / `FROM_*`                                                         | Email                                         |
 
 ### Staging — app must use Kamal accessory hostnames
 
@@ -127,10 +127,10 @@ See `.kamal/secrets.staging.example` and `.kamal/secrets.production.example` for
 
 Always use `./kamal.sh` from the repo root. It prints which secrets file it loaded:
 
-| Command | Secrets file |
-|---------|----------------|
-| `./kamal.sh deploy` | `.kamal/secrets.production` |
-| `./kamal.sh deploy -d staging` | `.kamal/secrets.staging` |
+| Command                           | Secrets file                |
+| --------------------------------- | --------------------------- |
+| `./kamal.sh deploy`               | `.kamal/secrets.production` |
+| `./kamal.sh deploy -d staging`    | `.kamal/secrets.staging`    |
 | `./kamal.sh deploy -d production` | `.kamal/secrets.production` |
 
 > **Do not rely on `.kamal/secrets` alone** — an old copy may point at a different `SERVER_IP`. Prefer `.kamal/secrets.production` and `.kamal/secrets.staging`.
@@ -263,10 +263,10 @@ curl -s https://kodekamper.app/api/v1/health | jq .
 
 ### CI/CD
 
-| Environment | Trigger |
-|-------------|---------|
-| Staging | Push to `staging` branch after QA workflow succeeds |
-| Production | GitHub Actions → **Deploy (Staging/Production)** → Run workflow → `production` |
+| Environment | Trigger                                                                        |
+| ----------- | ------------------------------------------------------------------------------ |
+| Staging     | Push to `staging` branch after QA workflow succeeds                            |
+| Production  | GitHub Actions → **Deploy (Staging/Production)** → Run workflow → `production` |
 
 Workflow: `.github/workflows/deploy.yml`
 

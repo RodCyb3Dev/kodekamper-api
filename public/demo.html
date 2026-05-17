@@ -431,8 +431,8 @@
           <div class="stat-label">Reviews</div>
         </div>
         <div class="stat-card">
-           <div class="stat-value" id="stat-requests">0</div>
-           <div class="stat-label">API Requests (Total)</div>
+          <div class="stat-value" id="stat-requests">0</div>
+          <div class="stat-label">API Requests (Total)</div>
         </div>
       </div>
 
@@ -871,9 +871,10 @@
             const normalizedBody = rawBody.replace(/\s+/g, ' ').trim();
             data = {
               success: false,
-              error: normalizedBody.startsWith('<!doctype') || normalizedBody.startsWith('<html')
-                ? `Received non-JSON response (status ${response.status}). Check server/proxy logs.`
-                : normalizedBody || `Unexpected response format (status ${response.status})`,
+              error:
+                normalizedBody.startsWith('<!doctype') || normalizedBody.startsWith('<html')
+                  ? `Received non-JSON response (status ${response.status}). Check server/proxy logs.`
+                  : normalizedBody || `Unexpected response format (status ${response.status})`,
             };
           }
           if (
